@@ -74,6 +74,17 @@ Four of LightBurn's colours are slightly off the exact ULS values, so UlsBridge 
 
 **A colour only cuts if its pen Mode allows vectors** (Rast/Vect or Vect in the ULS settings, Manual Control). If a colour engraves when you expected it to cut, check that colour's Mode in the Printing Preferences of the laser's own queue.
 
+### Manual Control and the Materials Database
+
+The ULS driver has two modes, chosen by which tab is active in its Printing Preferences:
+
+- **Materials Database** only understands black (engrave), red (cut) and blue (vector mark). Every other colour is turned into greyscale raster.
+- **Manual Control** uses all eight colours, each with its own Mode, Power, Speed and PPI.
+
+UlsBridge handles this for you. A job that uses only black, red and blue is sent in whatever mode the laser is set to. A job that uses any other colour is switched to Manual Control automatically, so its power and speed come from the Manual Control tab. Check those values in UCP before you press start.
+
+To change this, set `manual=always` (every job uses Manual Control) or `manual=never` (never switch) in `C:\ProgramData\UlsBridge\UlsBridge.ini` and restart `UlsBridge.exe`.
+
 ## Tested with
 
 - ULS PLS6.75, driver and UCP 5.39.62
@@ -111,7 +122,7 @@ The fix is not LightBurn-specific. Any program that draws thin lines with geomet
 |---|---|
 | `Install.cmd` / `Install.ps1` | Installer |
 | `Uninstall.cmd` / `Uninstall.ps1` | Uninstaller |
-| `UlsBridge.cs` | Full source of the converter (one file, about 380 lines) |
+| `UlsBridge.cs` | Full source of the converter (one file, about 410 lines) |
 | `LICENSE.txt` | MIT licence |
 
 Not affiliated with LightBurn Software or Universal Laser Systems. Use at your own risk, and never leave a laser running unattended.

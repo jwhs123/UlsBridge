@@ -50,7 +50,7 @@ if (Test-Path $exe) { Remove-Item $exe -Force }
 Add-Type -TypeDefinition $code -OutputAssembly $exe -OutputType WindowsApplication
 if (-not (Test-Path $exe)) { throw 'Building UlsBridge.exe failed.' }
 if ((Resolve-Path $srcFile).Path -ne (Join-Path $installDir 'UlsBridge.cs')) { Copy-Item $srcFile $installDir -Force }
-Set-Content (Join-Path $installDir 'UlsBridge.ini') "source=$Source`r`ntarget=$Target`r`nsnap=1`r`nsettings=laser" -Encoding Unicode
+Set-Content (Join-Path $installDir 'UlsBridge.ini') "source=$Source`r`ntarget=$Target`r`nsnap=1`r`nsettings=laser`r`nmanual=auto" -Encoding Unicode
 Write-Host "Converter     : $exe"
 
 # --- 3. helper queue: same driver as the laser, goes nowhere, stays paused ----------------

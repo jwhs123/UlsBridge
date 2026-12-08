@@ -14,6 +14,10 @@
 //
 // settings=laser (default): each job is sent with the laser queue's current default driver settings.
 // settings=dialog: each job keeps the settings chosen in the print dialog of the helper queue.
+//
+// manual=auto (default): a job that uses any colour other than black, red and blue is switched to the
+// driver's Manual Control mode, because its Materials Database mode only understands those three.
+// manual=always switches every job; manual=never leaves the driver's mode alone.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -74,6 +78,7 @@ public static class UlsBridge
     static string logPath;
     static bool snap = true;
     static bool dialogSettings = false;
+    static string manualMode = "auto";
     const int SnapDistance = 80; // max RGB distance for a colour to be pulled onto a ULS pen colour
     // The eight ULS pen colours as COLORREF (0x00BBGGRR): black, red, green, yellow, blue, magenta, cyan, orange.
     static readonly uint[] UlsColors = { 0x000000, 0x0000FF, 0x00FF00, 0x00FFFF, 0xFF0000, 0xFF00FF, 0xFFFF00, 0x0066FF };
@@ -94,6 +99,7 @@ public static class UlsBridge
                 else if (k == "target" && v.Length > 0) target = v;
                 else if (k == "snap") snap = v != "0";
                 else if (k == "settings") dialogSettings = v.ToLowerInvariant() == "dialog";
+                else if (k == "manual") manualMode = v.ToLowerInvariant();
             }
         }
         catch { }
@@ -112,6 +118,25 @@ public static class UlsBridge
             if (d < bestD) { bestD = d; best = u; }
         }
         return bestD <= SnapDistance * SnapDistance ? best : c;
+    }
+
+    // True for the colours the driver's Materials Database mode understands (black, red, blue) and white.
+    static bool Basic(byte[] emf, int off)
+    {
+        uint c = BitConverter.ToUInt32(emf, off) & 0x00FFFFFF;
+        return c == 0x000000 || c == 0x0000FF || c == 0xFF0000 || c == 0xFFFFFF;
+    }
+
+    // Switches a ULS DEVMODE from Materials Database mode to Manual Control (all eight pens usable).
+    // The flag is the int at private offset 0x728 (0 = Manual Control); verified on driver 5.39.62.
+    static string ForceManual(IntPtr dm)
+    {
+        int dmSize = (ushort)Marshal.ReadInt16(dm, 68), extra = (ushort)Marshal.ReadInt16(dm, 70);
+        if (extra < 0x72C || Marshal.ReadInt32(dm, dmSize + 0x280) != 0x5045444D /* "MDEP" */)
+            return ", Manual Control switch skipped (unrecognised driver settings layout)";
+        if (Marshal.ReadInt32(dm, dmSize + 0x728) == 0) return "";
+        Marshal.WriteInt32(dm, dmSize + 0x728, 0);
+        return ", switched to Manual Control";
     }
 
     static bool SnapAt(byte[] emf, int off)
@@ -253,7 +278,7 @@ public static class UlsBridge
 
     // Turn every solid-brush geometric pen into a 1-pixel cosmetic pen (keeps colour and dash style),
     // and snap near-miss pen and solid-brush colours onto the ULS pen colours.
-    static void Patch(byte[] emf, ref int pens, ref int colors)
+    static void Patch(byte[] emf, ref int pens, ref int colors, ref bool extra)
     {
         long pos = 0;
         while (pos + 8 <= emf.Length)
@@ -276,12 +301,17 @@ public static class UlsBridge
                         pens++;
                     }
                     if (SnapAt(emf, o + 40)) colors++;
+                    if (line != 5 && !Basic(emf, o + 40)) extra = true;
                 }
             }
-            else if (type == 0x26 && size >= 28) { if (SnapAt(emf, o + 24)) colors++; }  // EMR_CREATEPEN
+            else if (type == 0x26 && size >= 28) { if (SnapAt(emf, o + 24)) colors++; if (BitConverter.ToUInt32(emf, o + 12) != 5 && !Basic(emf, o + 24)) extra = true; }  // EMR_CREATEPEN
             else if (type == 0x27 && size >= 24)                                          // EMR_CREATEBRUSHINDIRECT
             {
-                if (BitConverter.ToUInt32(emf, o + 12) == 0 && SnapAt(emf, o + 16)) colors++; // BS_SOLID only
+                if (BitConverter.ToUInt32(emf, o + 12) == 0) // BS_SOLID only
+                {
+                    if (SnapAt(emf, o + 16)) colors++;
+                    if (!Basic(emf, o + 16)) extra = true;
+                }
             }
             if (type == 14) break; // EMR_EOF
             pos += size;
@@ -309,8 +339,8 @@ public static class UlsBridge
         List<byte[]> pages = ExtractPages(spl);
         if (pages.Count == 0)
             throw new Exception("the job has no EMF pages (" + spl.Length + " bytes). In the helper queue's printer properties, 'Enable advanced printing features' must be on.");
-        int pens = 0, colors = 0;
-        foreach (byte[] p in pages) Patch(p, ref pens, ref colors);
+        int pens = 0, colors = 0; bool extra = false;
+        foreach (byte[] p in pages) Patch(p, ref pens, ref colors, ref extra);
 
         // Driver settings: the laser queue's current defaults, or (settings=dialog) the job's own.
         int needed;
@@ -330,6 +360,8 @@ public static class UlsBridge
                 }
             }
             if (!dialogSettings) { fresh = FreshDevMode(); pdm = fresh; }
+            string modeNote = "";
+            if (pdm != IntPtr.Zero && (manualMode == "always" || (manualMode != "never" && extra))) modeNote = ForceManual(pdm);
             if (pdm != IntPtr.Zero) hdc = CreateDC("WINSPOOL", target, null, pdm);
             bool usedJobSettings = hdc != IntPtr.Zero;
             if (hdc == IntPtr.Zero) hdc = CreateDC("WINSPOOL", target, null, IntPtr.Zero);
@@ -368,7 +400,7 @@ public static class UlsBridge
                 ok = true;
             }
             finally { if (ok) EndDoc(hdc); else AbortDoc(hdc); }
-            return "sent " + pages.Count + " page(s), " + pens + " pen(s) converted, " + colors + " colour(s) snapped, " + resX + "x" + resY + " px" + (!usedJobSettings ? ", driver defaults" : dialogSettings ? ", print-dialog settings" : ", laser queue settings");
+            return "sent " + pages.Count + " page(s), " + pens + " pen(s) converted, " + colors + " colour(s) snapped, " + resX + "x" + resY + " px" + (!usedJobSettings ? ", driver defaults" : dialogSettings ? ", print-dialog settings" : ", laser queue settings") + modeNote;
         }
         finally
         {
