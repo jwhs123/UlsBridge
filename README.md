@@ -33,7 +33,7 @@ UlsBridge swaps the pen type between LightBurn and the driver. The drawing itsel
 
 ## Install
 
-1. Unzip the folder anywhere.
+1. Download [UlsBridge.zip](https://github.com/jwhs123/UlsBridge/releases/latest/download/UlsBridge.zip) and unzip it anywhere.
 2. Double-click **Install.cmd** and accept the administrator prompt.
 3. Wait for "Done."
 
